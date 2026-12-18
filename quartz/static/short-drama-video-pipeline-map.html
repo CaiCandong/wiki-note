@@ -230,6 +230,15 @@ pre .h{color:var(--code-hl)}
 .week .done b{color:var(--exp)}
 
 .callout{border:1.5px solid var(--money);background:var(--money-bg);border-radius:16px;padding:18px 22px;margin-top:16px}
+.segstrip{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0 4px}
+.segbox{flex:1 1 150px;border:1.5px solid var(--line);border-radius:12px;padding:12px 10px;text-align:center;background:var(--surface)}
+.segbox.init{border-color:var(--compat);background:var(--compat-bg)}
+.segbox.media{border-color:var(--exp);background:var(--exp-bg)}
+.segbox b{display:block;font-family:"JetBrains Mono",monospace;font-size:15px}
+.segbox span{font-size:12.5px;color:var(--ink2);line-height:1.55;display:block;margin-top:3px}
+.bignum{font-family:"JetBrains Mono",monospace;font-size:34px;font-weight:700;color:var(--money);line-height:1.2}
+.src{font-size:13px;color:var(--ink2);margin-top:14px}
+.src a{color:var(--accent)}
 .callout p{color:var(--ink2);margin:0}
 .callout p b{color:var(--ink)}
 footer{margin-top:64px;border-top:1px solid var(--line);padding-top:20px;color:var(--ink2);font-size:14px}
@@ -267,7 +276,7 @@ footer{margin-top:64px;border-top:1px solid var(--line);padding-top:20px;color:v
 <body>
 <nav aria-label="章节导航"><div class="inner">
   <a href="#pipeline">链路全景</a><a href="#codec">编解码选型</a><a href="#concepts">核心概念</a>
-  <a href="#hls">封装与 HLS</a><a href="#transcode">转码流水线</a><a href="#firstframe">首帧与预加载</a>
+  <a href="#hls">封装与 HLS</a><a href="#fmp4">fMP4 专题</a><a href="#transcode">转码流水线</a><a href="#firstframe">首帧与预加载</a>
   <a href="#compat">兼容性</a><a href="#roadmap">学习路线</a>
 </div></nav>
 
@@ -323,7 +332,7 @@ footer{margin-top:64px;border-top:1px solid var(--line);padding-top:20px;color:v
     <article class="card codec" data-lines="money compat">
       <div class="name">H.265 <span class="alias">HEVC</span></div>
       <div class="role">短剧主力，省流量费</div>
-      <p>同画质码率比 H.264 低约 30–50%，主流手机芯片都带硬解，所以短剧/长视频 App 普遍以它为主力。代价是专利池复杂、授权贵——这正是浏览器不愿内置软解的原因（见第 07 节）。</p>
+      <p>同画质码率比 H.264 低约 30–50%，主流手机芯片都带硬解，所以短剧/长视频 App 普遍以它为主力。代价是专利池复杂、授权贵——这正是浏览器不愿内置软解的原因（见第 08 节）。</p>
       <div class="bar-row"><div class="bar-label"><span>同画质码率</span><span class="mono">≈55–65%</span></div>
       <div class="bar"><i class="amber" style="width:60%"></i></div></div>
       <div class="tagrow" style="margin-top:12px"><span class="tag money">钱</span><span class="tag compat">兼容性</span></div>
@@ -492,7 +501,7 @@ seg_002.ts
     </article>
     <article class="card concept" data-lines="compat">
       <div class="term">DASH 是另一套</div>
-      <p>与 HLS 思路相同、格式不同，安卓和浏览器支持好，iOS 原生不支持。国内短剧基本只做 HLS，知道有这回事即可。</p>
+      <p>与 HLS 思路相同、格式不同，安卓和浏览器支持好，iOS 原生不支持。国内短剧基本只做 HLS；但两边的分片可以共用同一份 fMP4，见下一节。</p>
       <div class="tagrow"><span class="tag compat">兼容性</span></div>
     </article>
     <article class="card concept" data-lines="money">
@@ -503,8 +512,134 @@ seg_002.ts
   </div>
 </section>
 
-<section id="transcode">
+
+<section id="fmp4">
   <div class="sec-head"><span class="sec-num">05</span><div>
+    <h2>fMP4 专题：上 H.265，就自动进 fMP4</h2>
+    <p class="sec-sub">先纠正一个前提：苹果不是所有 HLS 都禁 TS。按 Apple HLS Authoring Specification，
+    <b>H.264 可以用 TS 或 fMP4（Rule 1.2），但 HEVC 必须 fMP4（Rule 1.5），AV1 同样必须 fMP4（Rule 1.39）</b>。
+    也就是说，你一旦上 H.265 省 CDN 钱，就被强制带进 fMP4。这不是性能革命，是<b>成本优化 + 未来兼容</b>。</p>
+  </div></div>
+
+  <div class="card pad" data-lines="compat">
+    <h3>fMP4 是什么：把大文件拆成流</h3>
+    <p class="small">普通 MP4 像带目录的大文件，目录（moov box）在头或尾，播放器要先拿到目录才知道每帧在哪。
+    fMP4 把它拆成流式结构：一个初始化段只下一次，后面跟一串自带索引的媒体段——
+    类比一下，就是把一个大 JSON 拆成 NDJSON 流，每行自带元信息。</p>
+    <div class="segstrip" aria-hidden="true">
+      <div class="segbox init"><b>init.mp4</b><span>ftyp + moov<br>说明书 / schema，只下一次，几 KB<br>hvc1 标签写在这里</span></div>
+      <div class="segbox media"><b>seg_000.m4s</b><span>moof（索引：时间戳、每帧大小与偏移）<br>+ mdat（真正的音视频数据）</span></div>
+      <div class="segbox media"><b>seg_001.m4s</b><span>moof + mdat<br>以关键帧开头</span></div>
+      <div class="segbox media"><b>seg_002.m4s</b><span>moof + mdat<br>以关键帧开头</span></div>
+    </div>
+    <p class="small">HLS 播放列表用 <span class="mono">#EXT-X-MAP</span> 指向初始化段，后面每行一个 .m4s。
+    单独打开一个 .m4s 播不了——它没有说明书；<b>init 段丢了整集播不了，上传 CDN 别漏</b>。</p>
+<pre><span class="c">#EXTM3U</span>
+<span class="c">#EXT-X-TARGETDURATION:</span><span class="h">6</span>
+<span class="c">#EXT-X-MAP:URI=</span><span class="h">"init.mp4"</span>
+<span class="c">#EXTINF:</span>6.006,
+seg_000.m4s
+<span class="c">#EXTINF:</span>6.006,
+seg_001.m4s
+<span class="c">#EXT-X-ENDLIST</span></pre>
+    <div class="tagrow" style="margin-top:12px"><span class="tag compat">兼容性</span></div>
+  </div>
+
+  <div class="grid2">
+    <article class="card concept" data-lines="exp compat">
+      <div class="term">每段以关键帧开头</div>
+      <p>每个 fragment 必须以关键帧开头，播放器切清晰度、seek 时才能从任意段开始解码。
+      所以 <b>GOP 长度要和分片时长对齐</b>——6 秒分片配 2 秒或 6 秒 GOP（呼应第 03 节）。</p>
+      <div class="tagrow"><span class="tag exp">体验</span><span class="tag compat">兼容性</span></div>
+    </article>
+    <article class="card concept" data-lines="compat">
+      <div class="term">音视频分开打包</div>
+      <p>CMAF 要求 non-muxed：视频一段、音频一段，播放器自己同步。多语言音轨、清晰度切换互不影响；
+      TS 是音视频混在一个包里，换音轨就得整包重做。</p>
+      <div class="tagrow"><span class="tag compat">兼容性</span></div>
+    </article>
+    <article class="card concept" data-lines="compat money">
+      <div class="term">样本级加密，一份通吃</div>
+      <p>Common Encryption 在 moof 里标记哪些样本加密，<b>同一份分片同时满足 FairPlay（iOS）和 Widevine（安卓）</b>，
+      不用加密两份、存两份。</p>
+      <div class="tagrow"><span class="tag compat">兼容性</span><span class="tag money">钱</span></div>
+    </article>
+    <article class="card concept" data-lines="exp">
+      <div class="term">低延迟靠再切碎</div>
+      <p>LL-HLS 把一个 fragment 切成 partial segment 先发，播放器不用等整段下载完——TS 做不到这个粒度。
+      直播延迟能从 6–10 秒压到 2–3 秒；短剧点播用不上，但这是苹果押注 fMP4 的原因之一。</p>
+      <div class="tagrow"><span class="tag exp">体验</span></div>
+    </article>
+  </div>
+
+  <div class="card pad" style="margin-top:14px" data-lines="money compat">
+    <h3>为什么苹果这么定：四个原因</h3>
+    <ul>
+      <li><b>TS 是广播时代的容器</b>：为卫星/有线电视设计，188 字节小包，包头固定开销 4/188 ≈ 2.13%，再加每帧末尾的填充。对按流量付费的 CDN，这就是纯浪费。</li>
+      <li><b>一套分片通吃 HLS + DASH</b>：fMP4 是 CMAF 标准的基础，同一份 .m4s 既给 iOS 的 HLS、也给安卓/电视的 DASH。TS 只能服务 HLS，等于存两份、CDN 缓存两份——苹果 2016 年推动 CMAF 就是为了终结这种双份成本。</li>
+      <li><b>新能力只在 fMP4 上做</b>：LL-HLS 的 partial segment、Common Encryption（FairPlay 用的 cbcs 模式）、HDR / Dolby Vision 元数据信令、精确时间戳和 edit list，TS 的结构都承载不了。苹果索性规定新编解码只进 fMP4，不给 TS 续命。</li>
+      <li><b>浏览器原生路径</b>：fMP4 可以直接喂给浏览器的 MSE 硬解管线；TS 要先用 JS 转封装（transmux）成 fMP4 才能播，多一层 CPU 和延迟。</li>
+    </ul>
+    <div class="tagrow" style="margin-top:10px"><span class="tag money">钱</span><span class="tag compat">兼容性</span></div>
+  </div>
+
+  <h3 style="margin-top:28px;font-size:19px;font-weight:900">性能 / 体积 / 流量：三笔账</h3>
+  <div class="grid3">
+    <article class="card concept" data-lines="money">
+      <div class="term">体积与流量<span class="en">省 3–9%</span></div>
+      <div class="bignum">≈5%</div>
+      <p>同一份流打包两遍实测：720p/3 Mbps 时 TS 比 fMP4 大 <b>3.4%</b>，360p/400 kbps 时大 <b>8.9%</b>——码率越低省得越多。
+      短剧档位偏低（540p/720p 约 0.8–1.5 Mbps），正落在开销偏高的区间，估约 5%。
+      套个例子：日播放 500 万、单集 2 分钟、H.265 0.9 Mbps，月 CDN 费约 ¥30 万，换 fMP4 每月省约 <b>¥1.5 万</b>，纯流量钱、不用改画质。
+      AWS 文档给的区间更宽（TS 开销 5–25%），那含低码率音频流的极端情况。</p>
+      <div class="tagrow"><span class="tag money">钱</span></div>
+    </article>
+    <article class="card concept" data-lines="money compat">
+      <div class="term">存储<span class="en">最多省一半</span></div>
+      <div class="bignum">−50%</div>
+      <p>有条件才成立：如果现在 iOS 走 HLS-TS、安卓走 DASH-fMP4 存两份，统一 CMAF 后只存一份，
+      <b>存储和打包直接减半</b>，CDN 边缘缓存命中率也翻倍（同一分片两端用户共享缓存）。
+      如果本来就只用一套 HLS 喂两端，这笔省不出来，只剩左边那约 5%。</p>
+      <div class="tagrow"><span class="tag money">钱</span><span class="tag compat">兼容性</span></div>
+    </article>
+    <article class="card concept" data-lines="exp">
+      <div class="term">性能<span class="en">差别在链路</span></div>
+      <div class="bignum" style="color:var(--exp)">≈0</div>
+      <p><b>解码速度没区别</b>。首帧多一个 init 段请求（1–2 KB，可缓存、可与首分片并行，影响可忽略）；
+      弱网切档/seek 时 moof 索引精确到帧、定位更快，TS 要扫包找关键帧；
+      Web 端免 JS 转封装，省 CPU 和电量；LL-HLS 的低延迟只有 fMP4 能做，短剧点播用不上。</p>
+      <div class="tagrow"><span class="tag exp">体验</span></div>
+    </article>
+  </div>
+
+  <div class="card pad" style="margin-top:14px" data-lines="money compat">
+    <h3>实操：一条命令切到 fMP4</h3>
+    <p class="small">转码流水线输出 fMP4 的关键参数就两个：<span class="mono">-hls_segment_type fmp4</span> 决定分片形态，
+    <span class="mono">-tag:v hvc1</span> 决定 codec 标签。产出是 init.mp4 + 一串 .m4s。</p>
+<pre>ffmpeg -i in.mp4 -c:v libx265 \
+  -tag:v <span class="h">hvc1</span> -g 120 \
+  -hls_segment_type <span class="h">fmp4</span> -hls_time 6 \
+  out.m3u8</pre>
+    <div class="tagrow" style="margin-top:12px"><span class="tag money">钱</span><span class="tag compat">兼容性</span></div>
+  </div>
+
+  <div class="callout" data-lines="compat">
+    <p><b>最容易踩的坑：codec tag 用 hvc1，不要 hev1。</b>Apple 规范 Rule 1.10 推荐参数集存 sample description（即 hvc1）；
+    FFmpeg 默认可能写 hev1——桌面浏览器能播，iPhone 上可能黑屏。排查「安卓正常、iOS 黑屏」时先看这个标签。</p>
+  </div>
+
+  <div class="card pad" style="margin-top:14px" data-lines="money compat">
+    <h3>对短剧 App 的结论</h3>
+    <p>H.265 主力 + H.264 兜底的策略下，<b>直接全线 fMP4（CMAF）打包</b>：iOS AVPlayer 和安卓 ExoPlayer 共用同一份分片，
+    存储和 CDN 缓存只一份，流量再省约 5%。TS 只在需要兼容很老的电视盒子/机顶盒时留一条 H.264 兜底线，App 场景基本可以不用。</p>
+    <p class="src">来源：<a href="https://developer.apple.com/streaming/hls-authoring-specification-for-apple-devices.html" target="_blank" rel="noopener">Apple HLS Authoring Specification（Rule 1.2 / 1.5 / 1.10 / 1.39）</a> ·
+    <a href="https://aiozstream.network/knowledge-hub/detail/mpeg-ts-vs-fmp4-hls-segments/" target="_blank" rel="noopener">TS vs fMP4 同流双打包实测（3.4% / 8.9%）</a> ·
+    <a href="https://bitmovin.com/blog/halve-encoding-packaging-storage-costs-hls-fragmented-mp4/" target="_blank" rel="noopener">Bitmovin：HLS with fMP4 / CMAF</a></p>
+  </div>
+</section>
+
+<section id="transcode">
+  <div class="sec-head"><span class="sec-num">06</span><div>
     <h2>转码流水线：你的主场</h2>
     <p class="sec-sub">上传的源片不能直接播：码率太高、格式不一、没有多档清晰度。转码流水线把源片加工成可分发的形态，
     这是后端最该吃透的一段——任务调度、成本控制、失败重试全是你的老本行，换了个业务对象。</p>
@@ -548,7 +683,7 @@ seg_002.ts
 </section>
 
 <section id="firstframe">
-  <div class="sec-head"><span class="sec-num">06</span><div>
+  <div class="sec-head"><span class="sec-num">07</span><div>
     <h2>首帧与预加载：滑动场景的胜负手</h2>
     <p class="sec-sub">短剧的交互是上下滑动切集，用户给每一集的耐心只有一瞬间。起播链路的每一段都要抠，
     而最大的杠杆是预加载——在用户滑到之前，下一集已经在路上了。</p>
@@ -595,7 +730,7 @@ seg_002.ts
 </section>
 
 <section id="compat">
-  <div class="sec-head"><span class="sec-num">07</span><div>
+  <div class="sec-head"><span class="sec-num">08</span><div>
     <h2>兼容性：你问的浏览器 H.265 问题</h2>
     <p class="sec-sub">浏览器不是完全不支持 H.265，而是<b>有条件支持</b>：只借用设备已有的硬件解码，
     自己不带软件解码器。原因是专利——H.265 背后有数万项专利、多个专利池，授权费贵且规则复杂，
@@ -642,7 +777,7 @@ seg_002.ts
 </section>
 
 <section id="roadmap">
-  <div class="sec-head"><span class="sec-num">08</span><div>
+  <div class="sec-head"><span class="sec-num">09</span><div>
     <h2>学习路线：四周补齐</h2>
     <p class="sec-sub">按后端位置排的顺序：先概念，后实操，最后回到你们自己的链路找优化点。每周约投入几个小时即可。</p>
   </div></div>
